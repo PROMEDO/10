@@ -10,8 +10,10 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 let interceptorInstalled = false;
 let inFlightCsrfFetch: Promise<string> | null = null;
 
+let cachedCsrfToken = '';
+
 export function getCsrfTokenFromCookie(): string {
-  if (typeof document === 'undefined') return '';
+  if (typeof document === 'undefined') return cachedCsrfToken;
   try {
     const raw = document.cookie || '';
     for (const part of raw.split(';')) {
@@ -21,15 +23,18 @@ export function getCsrfTokenFromCookie(): string {
       if (k !== CSRF_COOKIE_NAME) continue;
       const v = part.slice(idx + 1).trim();
       try {
-        return decodeURIComponent(v);
+        const decoded = decodeURIComponent(v);
+        if (decoded) cachedCsrfToken = decoded;
+        return decoded;
       } catch {
+        if (v) cachedCsrfToken = v;
         return v;
       }
     }
   } catch {
     // ignore cookie parse error
   }
-  return '';
+  return cachedCsrfToken;
 }
 
 function isSameOriginApiTarget(input: RequestInfo | URL): boolean {
@@ -59,8 +64,19 @@ async function ensureCsrfTokenReady(origFetch: typeof window.fetch): Promise<str
       credentials: 'include',
       cache: 'no-store',
     })
-      .then(() => getCsrfTokenFromCookie())
-      .catch(() => '')
+      .then(async (res) => {
+        const fromCookie = getCsrfTokenFromCookie();
+        if (fromCookie) return fromCookie;
+        try {
+          const data = (await res.json()) as { csrfToken?: string } | null;
+          const tok = String(data?.csrfToken || '').trim();
+          if (tok) cachedCsrfToken = tok;
+          return tok;
+        } catch {
+          return '';
+        }
+      })
+      .catch(() => getCsrfTokenFromCookie())
       .finally(() => {
         inFlightCsrfFetch = null;
       });
@@ -75,7 +91,10 @@ export function installCsrfFetchInterceptor(): void {
   interceptorInstalled = true;
   const origFetch = window.fetch.bind(window);
 
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const wrappedFetch: typeof window.fetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ): Promise<Response> => {
     if (!isSameOriginApiTarget(input)) {
       return origFetch(input, init);
     }
@@ -105,4 +124,22 @@ export function installCsrfFetchInterceptor(): void {
 
     return origFetch(input, nextInit);
   };
+
+  try {
+    const desc =
+      Object.getOwnPropertyDescriptor(window, 'fetch') ||
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'fetch');
+    if (!desc || desc.configurable) {
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        enumerable: desc ? Boolean(desc.enumerable) : true,
+        writable: true,
+        value: wrappedFetch,
+      });
+    } else if (desc.writable && !desc.get) {
+      window.fetch = wrappedFetch;
+    }
+  } catch {
+    // Environment prevents patching window.fetch; explicit header helpers remain active
+  }
 }

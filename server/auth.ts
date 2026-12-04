@@ -234,8 +234,59 @@ export function parseRequestCookies(cookieHeader: string | undefined): Record<st
   return out;
 }
 
+const APP_URL_HOSTNAME = (() => {
+  try {
+    const raw = String(process.env.APP_URL || '').trim();
+    if (!raw || raw === 'MY_APP_URL') return '';
+    return new URL(raw).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+})();
+
+const APP_URL_IS_HTTPS = String(process.env.APP_URL || '').trim().toLowerCase().startsWith('https://');
+
+export function extractEffectiveHostname(req: Request): string {
+  const fwdHost = String(req.headers['x-forwarded-host'] || '')
+    .split(',')[0]
+    .trim()
+    .split(':')[0]
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  if (fwdHost) return fwdHost;
+  const host = String(req.headers.host || '')
+    .split(':')[0]
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  if (host && host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+    return host;
+  }
+  return APP_URL_HOSTNAME || host;
+}
+
+export function isAiStudioPreviewRequest(req: Request): boolean {
+  const reqHost = String(req.headers.host || '').split(':')[0].replace(/^\[|\]$/g, '').toLowerCase();
+  const fwdHost = String(req.headers['x-forwarded-host'] || '')
+    .split(',')[0]
+    .trim()
+    .split(':')[0]
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  if (reqHost === BASE_DOMAIN || reqHost.endsWith(`.${BASE_DOMAIN}`)) {
+    return false;
+  }
+  if (fwdHost === BASE_DOMAIN || fwdHost.endsWith(`.${BASE_DOMAIN}`)) {
+    return false;
+  }
+  return (
+    reqHost.endsWith('.run.app') ||
+    fwdHost.endsWith('.run.app') ||
+    APP_URL_HOSTNAME.endsWith('.run.app')
+  );
+}
+
 function buildCookieDomainAttr(req: Request): string {
-  const reqHost = String(req.headers.host || '').split(':')[0].toLowerCase().trim();
+  const reqHost = extractEffectiveHostname(req);
   if (reqHost === BASE_DOMAIN || reqHost.endsWith(`.${BASE_DOMAIN}`)) {
     return `Domain=.${BASE_DOMAIN}`;
   }
@@ -244,13 +295,14 @@ function buildCookieDomainAttr(req: Request): string {
 
 function isRequestHttps(req: Request): boolean {
   const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  return req.secure || fwdProto === 'https';
+  if (req.secure || fwdProto === 'https') return true;
+  if (isAiStudioPreviewRequest(req) && APP_URL_IS_HTTPS) return true;
+  return false;
 }
 
 export function setAuthCookie(res: Response, req: Request, sid: string | null): void {
   const isHttps = isRequestHttps(req);
-  const reqHost = String(req.headers.host || '').split(':')[0].toLowerCase().trim();
-  const isAiStudioIframe = reqHost.endsWith('.run.app');
+  const isAiStudioIframe = isAiStudioPreviewRequest(req);
   const signed = sid ? signSid(sid) : '';
   const domainAttr = buildCookieDomainAttr(req);
   const parts = [
@@ -284,8 +336,7 @@ export function ensureCsrfCookie(req: Request, res: Response): string {
   const token = crypto.randomBytes(24).toString('base64url');
   locals.__mpCsrfToken = token;
   const isHttps = isRequestHttps(req);
-  const reqHost = String(req.headers.host || '').split(':')[0].toLowerCase().trim();
-  const isAiStudioIframe = reqHost.endsWith('.run.app');
+  const isAiStudioIframe = isAiStudioPreviewRequest(req);
   const domainAttr = buildCookieDomainAttr(req);
   const parts = [
     `${CSRF_COOKIE_NAME}=${encodeURIComponent(token)}`,

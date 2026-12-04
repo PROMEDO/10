@@ -73,10 +73,12 @@ import {
   CSRF_COOKIE_NAME,
   destroyServerAuthSession,
   ensureCsrfCookie,
+  extractEffectiveHostname,
   FULL_OWNER_PERMISSIONS,
   getAuthSecret,
   hashPasswordScrypt,
   initAuthSecret,
+  isAiStudioPreviewRequest,
   matchesPhoneCandidates,
   normalizeHierarchicalPermissions,
   parseRequestCookies,
@@ -257,7 +259,7 @@ app.use(
   })
 );
 
-function isAllowedCorsOrigin(origin: string, reqHostHeader: string | undefined): boolean {
+function isAllowedCorsOrigin(origin: string, req: Request): boolean {
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
@@ -265,8 +267,12 @@ function isAllowedCorsOrigin(origin: string, reqHostHeader: string | undefined):
     if (originHost === BASE_DOMAIN || originHost.endsWith(`.${BASE_DOMAIN}`)) {
       return true;
     }
-    const reqHostname = String(reqHostHeader || '').split(':')[0].replace(/^\[|\]$/g, '').toLowerCase();
-    if (reqHostname && originHost === reqHostname) {
+    const rawReqHost = String(req.headers.host || '').split(':')[0].replace(/^\[|\]$/g, '').toLowerCase();
+    if (rawReqHost && originHost === rawReqHost) {
+      return true;
+    }
+    const effectiveHost = extractEffectiveHostname(req);
+    if (effectiveHost && originHost === effectiveHost) {
       return true;
     }
     if (!isProduction && (originHost === 'localhost' || originHost === '127.0.0.1')) {
@@ -282,15 +288,14 @@ function isAllowedCorsOrigin(origin: string, reqHostHeader: string | undefined):
 app.use((req, res, next) => {
   const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   const isHttpsReq = req.secure || fwdProto === 'https';
-  const reqHostname = String(req.headers.host || '').split(':')[0].toLowerCase();
-  const isAiStudioPreviewHost = reqHostname.endsWith('.run.app');
+  const isAiStudioPreviewHost = isAiStudioPreviewRequest(req);
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=()');
 
   const frameAncestors = isAiStudioPreviewHost
-    ? "'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com"
+    ? "'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.usercontent.goog"
     : `'self' https://${BASE_DOMAIN} https://*.${BASE_DOMAIN}`;
   if (!isAiStudioPreviewHost) {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -316,7 +321,7 @@ app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', cspParts.join('; '));
 
   const origin = String(req.headers.origin || '').trim();
-  if (origin && isAllowedCorsOrigin(origin, req.headers.host)) {
+  if (origin && isAllowedCorsOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -673,7 +678,7 @@ app.use('/api', (req, res, next) => {
   }
 
   const origin = String(req.headers.origin || '').trim();
-  if (origin && !isAllowedCorsOrigin(origin, req.headers.host)) {
+  if (origin && !isAllowedCorsOrigin(origin, req)) {
     return res.status(403).json({ ok: false, error: 'طلب مرفوض أمنياً (Origin غير مصرح).' });
   }
   if (!origin) {
@@ -681,7 +686,7 @@ app.use('/api', (req, res, next) => {
     if (referer) {
       try {
         const refOrigin = new URL(referer).origin;
-        if (!isAllowedCorsOrigin(refOrigin, req.headers.host)) {
+        if (!isAllowedCorsOrigin(refOrigin, req)) {
           return res.status(403).json({ ok: false, error: 'طلب مرفوض أمنياً (Referer غير مصرح).' });
         }
       } catch {
@@ -3767,9 +3772,12 @@ app.post('/api/telegram/webhook', async (req, res) => {
 // 2.5. Cross-Menu Persistent Customer Profile (auto-fills across all menus & subdomains)
 function setCustomerProfileCookie(res: Response, req: Request, custId: string): void {
   const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  const isHttps = req.secure || fwdProto === 'https';
-  const reqHost = String(req.headers.host || req.hostname || '').split(':')[0].toLowerCase().trim();
-  const isAiStudioIframe = reqHost.endsWith('.run.app');
+  const isAiStudioIframe = isAiStudioPreviewRequest(req);
+  const isHttps =
+    req.secure ||
+    fwdProto === 'https' ||
+    (isAiStudioIframe && String(process.env.APP_URL || '').trim().toLowerCase().startsWith('https://'));
+  const reqHost = extractEffectiveHostname(req);
   const sharesSubdomains =
     BASE_DOMAIN &&
     (reqHost === BASE_DOMAIN || reqHost.endsWith(`.${BASE_DOMAIN}`));

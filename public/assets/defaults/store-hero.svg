@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" fill="none">
+  <defs>
+    <linearGradient id="heroBg" x1="0" y1="0" x2="1200" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0c4a6e"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(920 180) rotate(135) scale(420)">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(240 460) rotate(35) scale(360)">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="600" fill="url(#heroBg)"/>
+  <rect width="1200" height="600" fill="url(#glowA)"/>
+  <rect width="1200" height="600" fill="url(#glowB)"/>
+  <g opacity="0.16" stroke="#e2e8f0" stroke-width="1.5">
+    <circle cx="910" cy="290" r="190"/>
+    <circle cx="910" cy="290" r="130"/>
+    <path d="M120 120h260M120 480h340"/>
+  </g>
+  <g transform="translate(830 190)">
+    <rect width="160" height="200" rx="28" fill="#ffffff" fill-opacity="0.08" stroke="#e2e8f0" stroke-width="6"/>
+    <rect x="24" y="28" width="112" height="144" rx="14" fill="#38bdf8" fill-opacity="0.18"/>
+    <circle cx="80" cy="184" r="6" fill="#e2e8f0"/>
+  </g>
+</svg>
